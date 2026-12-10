@@ -32,6 +32,8 @@ const ensureOnboardingContentTables = async () => {
       external_key VARCHAR(100) NOT NULL UNIQUE,
       title VARCHAR(200) NOT NULL,
       description TEXT NULL,
+      source_type ENUM('upload', 'youtube') NOT NULL DEFAULT 'upload',
+      youtube_video_id VARCHAR(32) NULL,
       original_file_name VARCHAR(255) NULL,
       stored_file_name VARCHAR(255) NULL,
       file_url VARCHAR(500) NOT NULL,
@@ -43,7 +45,8 @@ const ensureOnboardingContentTables = async () => {
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       CONSTRAINT fk_onboarding_video_creator FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
-      INDEX idx_onboarding_video_status_order (status, sort_order)
+      INDEX idx_onboarding_video_status_order (status, sort_order),
+      INDEX idx_onboarding_video_youtube (youtube_video_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
@@ -197,6 +200,8 @@ const getVolunteerVideos = async (userId) => {
     external_key: video.external_key,
     title: video.title,
     description: video.description,
+    source_type: video.source_type || 'upload',
+    youtube_video_id: video.youtube_video_id,
     file_url: video.file_url,
     mime_type: video.mime_type,
     sort_order: Number(video.sort_order || 0),

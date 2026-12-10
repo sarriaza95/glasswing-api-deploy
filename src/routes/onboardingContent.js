@@ -11,6 +11,32 @@ const router = express.Router();
 const uploadDirectory = path.join(__dirname, '..', '..', 'uploads', 'onboarding-videos');
 const allowedVideoMimeTypes = new Set(['video/mp4', 'video/webm', 'video/ogg']);
 
+const extractYouTubeVideoId = (input) => {
+  const rawValue = String(input || '').trim();
+  const iframeSource = rawValue.match(/src=["']([^"']+)["']/i)?.[1];
+  const candidate = iframeSource || rawValue;
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch (_error) {
+    return null;
+  }
+
+  const hostname = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  let videoId = null;
+  if (hostname === 'youtu.be') {
+    videoId = parsed.pathname.split('/').filter(Boolean)[0];
+  } else if (['youtube.com', 'm.youtube.com', 'youtube-nocookie.com'].includes(hostname)) {
+    if (parsed.pathname === '/watch') videoId = parsed.searchParams.get('v');
+    if (!videoId) {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (['embed', 'shorts', 'live'].includes(parts[0])) videoId = parts[1];
+    }
+  }
+
+  return /^[A-Za-z0-9_-]{11}$/.test(videoId || '') ? videoId : null;
+};
+
 fs.mkdirSync(uploadDirectory, { recursive: true });
 
 const storage = multer.diskStorage({
@@ -120,6 +146,41 @@ router.post('/videos', upload.single('video'), async (req, res, next) => {
     return res.status(201).json(rows[0]);
   } catch (error) {
     if (req.file?.path) await fs.promises.unlink(req.file.path).catch(() => undefined);
+    return next(error);
+  }
+});
+
+router.post('/videos/youtube', express.json(), async (req, res, next) => {
+  try {
+    await ensureOnboardingContentTables();
+    const title = String(req.body?.title || '').trim();
+    const description = String(req.body?.description || '').trim() || null;
+    const sortOrder = Number(req.body?.sort_order || 0);
+    const youtubeVideoId = extractYouTubeVideoId(req.body?.youtube_url);
+    if (!title || !youtubeVideoId) {
+      return res.status(400).json({ message: 'El título y una URL válida de YouTube son requeridos' });
+    }
+
+    const externalKey = crypto.randomUUID();
+    const fileUrl = `https://www.youtube-nocookie.com/embed/${youtubeVideoId}?enablejsapi=1&rel=0`;
+    const [result] = await pool.query(
+      `INSERT INTO onboarding_videos
+       (external_key, title, description, source_type, youtube_video_id, file_url,
+        mime_type, sort_order, status, created_by)
+       VALUES (?, ?, ?, 'youtube', ?, ?, 'video/youtube', ?, 'active', ?)`,
+      [
+        externalKey,
+        title,
+        description,
+        youtubeVideoId,
+        fileUrl,
+        Number.isFinite(sortOrder) ? sortOrder : 0,
+        req.user.id,
+      ]
+    );
+    const [rows] = await pool.query('SELECT * FROM onboarding_videos WHERE id = ? LIMIT 1', [result.insertId]);
+    return res.status(201).json(rows[0]);
+  } catch (error) {
     return next(error);
   }
 });
